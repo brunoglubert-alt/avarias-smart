@@ -48,6 +48,13 @@
     body[data-auth-role="colab"] #login-view,
     body[data-auth-role="admin"] #login-view {
       display: none !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+    body.camera-open #login-view {
+      display: none !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
     }
     body[data-auth-role="colab"] #app-shell:not(.hidden),
     body[data-auth-role="admin"] #app-shell:not(.hidden) {
@@ -68,6 +75,26 @@
       width: 100% !important;
       height: auto !important;
       object-fit: cover;
+    }
+    /* Listra laser animada de leitor de código de barras */
+    .barcode-scanner-frame {
+      position: relative;
+      overflow: hidden;
+    }
+    .barcode-laser-line {
+      position: absolute;
+      left: 8%;
+      right: 8%;
+      height: 2.5px;
+      background: linear-gradient(90deg, transparent, #ff5500 20%, #ff8c33 50%, #ff5500 80%, transparent);
+      box-shadow: 0 0 10px #ff6600, 0 0 20px rgba(255, 102, 0, 0.8);
+      animation: barcodeScanSweep 2.1s ease-in-out infinite;
+      pointer-events: none;
+      z-index: 20;
+    }
+    @keyframes barcodeScanSweep {
+      0%, 100% { top: 18%; }
+      50% { top: 80%; }
     }
     .nazaria-star-neon {
       filter: drop-shadow(0 0 8px rgba(255, 102, 0, 0.85)) drop-shadow(0 0 18px rgba(255, 102, 0, 0.45));
@@ -141,7 +168,7 @@
             <h3 class="font-bold text-base sm:text-lg">Registrar Avaria</h3>
             <p class="text-xs text-slate-500 dark:text-slate-400">Leia o código de barras pela câmera ou informe o EAN/Código do Produto</p>
           </div>
-          <button type="button" onclick="handleCameraButtonClick(event)"
+          <button id="btn-open-camera" type="button"
             class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#ff5500] to-[#ff7b1a] hover:from-[#ff6600] hover:to-[#ff8c33] text-white font-bold text-xs sm:text-sm shadow-md shadow-[#ff6600]/25 flex items-center gap-2 transition shrink-0">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/>
@@ -328,7 +355,6 @@
 
       <!-- ABA 1: VISÃO GERAL -->
       <section id="admin-tab-overview" class="space-y-5">
-        <!-- ACOMPANHAMENTO EM TEMPO REAL POR CD -->
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm space-y-3">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
@@ -405,7 +431,6 @@
           </div>
         </div>
 
-        <!-- ACOMPANHAMENTO POR CATEGORIA DE PRODUTO -->
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm space-y-3">
           <div>
             <h4 class="font-bold text-sm sm:text-base">Acompanhamento por Categoria de Produto</h4>
@@ -427,10 +452,6 @@
             <div class="text-left sm:text-right">
               <p class="text-xs text-white/70">Valor Avariado (Equipe)</p>
               <p id="gamification-xp" class="text-3xl font-extrabold text-[#ff8c33]">R$ 0,00</p>
-            </div>
-            <div class="text-left sm:text-right">
-              <p class="text-xs text-white/70">Pontuação XP</p>
-              <p id="gamification-xp" class="text-3xl font-extrabold text-[#ff8c33]">0 XP</p>
             </div>
           </div>
           <div class="w-full h-3 bg-white/15 rounded-full overflow-hidden">
@@ -581,7 +602,6 @@
       <!-- ABA 5: CONFIGURAÇÕES -->
       <section id="admin-tab-settings" class="hidden space-y-5">
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <!-- SETORES -->
           <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm space-y-3">
             <div>
               <h4 class="font-bold text-sm sm:text-base">Setores Operacionais</h4>
@@ -598,7 +618,6 @@
             <div id="cfg-sectors-list" class="space-y-2 text-xs"></div>
           </div>
 
-          <!-- MOTIVOS DE AVARIA -->
           <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm space-y-3">
             <div>
               <h4 class="font-bold text-sm sm:text-base">Motivos de Avaria</h4>
@@ -617,7 +636,6 @@
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <!-- USUÁRIOS E LOGINS -->
           <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm space-y-3">
             <div>
               <h4 class="font-bold text-sm sm:text-base">Criação e Gestão de Logins</h4>
@@ -643,7 +661,6 @@
             <div id="cfg-users-list" class="space-y-2 text-xs"></div>
           </div>
 
-          <!-- METAS DE CD & CATEGORIAS -->
           <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm space-y-4">
             <div>
               <h4 class="font-bold text-sm sm:text-base">Metas de CD & Categorias</h4>
@@ -804,14 +821,18 @@
   </div>
 
   <!-- MODAL DA CÂMERA -->
-  <div id="camera-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="camera-modal" class="hidden fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
       <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
         <h3 class="font-bold text-sm">Leitor de Código de Barras</h3>
         <button type="button" onclick="closeCameraModal()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500">✕</button>
       </div>
       <div class="p-4 space-y-3">
-        <div id="reader" class="w-full min-h-[180px] rounded-xl bg-slate-950 text-slate-300 flex items-center justify-center text-xs text-center overflow-hidden"></div>
+        <div class="relative barcode-scanner-frame w-full min-h-[180px] rounded-xl bg-slate-950 text-slate-300 flex items-center justify-center text-xs text-center overflow-hidden">
+          <div id="reader" class="w-full h-full flex items-center justify-center">Iniciando câmera...</div>
+          <div class="barcode-laser-line" aria-hidden="true"></div>
+          <div class="pointer-events-none absolute inset-x-8 top-1/2 -translate-y-1/2 h-24 border-2 border-[#ff6600]/75 rounded-lg z-10"></div>
+        </div>
         <p id="camera-msg" class="text-xs text-center text-slate-500 dark:text-slate-400">Iniciando câmera...</p>
         <label class="w-full py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition">
           <span>Tirar Foto do Código (Câmera Nativa)</span>
@@ -861,6 +882,24 @@
     let clearHistoryArmed = false;
     let clearMonthlyConfirmTimer = null;
     let clearMonthlyArmed = false;
+    let cloudSyncReady = false;
+    let suppressCloudPush = false;
+    let cloudDb = null;
+    let cloudFns = null;
+    let cloudDocRef = null;
+    let cloudUnsubscribe = null;
+    let loginGuardObserver = null;
+    let activeSessionRole = null;
+
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyCXyMjB97usJbbkKPjuyRgsZId6CTkGdSU",
+      authDomain: "avarias-smart.firebaseapp.com",
+      projectId: "avarias-smart",
+      storageBucket: "avarias-smart.firebasestorage.app",
+      messagingSenderId: "569080900138",
+      appId: "1:569080900138:web:5c6a8f966ed4555ed6f153",
+      measurementId: "G-56W7YXDN5T"
+    };
 
     const state = {
       role: null,
@@ -904,7 +943,45 @@
     }
 
     function saveData() {
+      const payload = {
+        credentials: state.credentials,
+        settings: state.settings,
+        skus: state.skus,
+        occurrences: state.occurrences,
+        monthlyArchive: state.monthlyArchive
+      };
       try {
+        localStorage.setItem(STORAGE_KEYS.data, JSON.stringify(payload));
+      } catch (e) {
+        console.warn('Erro ao salvar dados locais:', e);
+      }
+      if (!suppressCloudPush && cloudSyncReady && cloudDb && cloudFns && cloudDocRef) {
+        cloudFns.setDoc(cloudDocRef, {
+          ...payload,
+          updatedAt: Date.now()
+        }, { merge: true }).catch((err) => {
+          console.warn('Falha ao sincronizar com nuvem:', err);
+        });
+      }
+    }
+
+    function applyCloudSnapshot(docData) {
+      if (!docData || typeof docData !== 'object') return;
+      suppressCloudPush = true;
+      try {
+        if (docData.credentials) state.credentials = { ...state.credentials, ...docData.credentials };
+        if (docData.settings && typeof docData.settings === 'object') {
+          state.settings = {
+            sectors: Array.isArray(docData.settings.sectors) && docData.settings.sectors.length ? docData.settings.sectors : state.settings.sectors,
+            reasons: Array.isArray(docData.settings.reasons) && docData.settings.reasons.length ? docData.settings.reasons : state.settings.reasons,
+            categories: Array.isArray(docData.settings.categories) && docData.settings.categories.length ? docData.settings.categories : [...PRODUCT_CATEGORIES],
+            tolerances: { ...state.settings.tolerances, ...(docData.settings.tolerances || {}) }
+          };
+        }
+        if (Array.isArray(docData.skus)) state.skus = docData.skus;
+        if (Array.isArray(docData.occurrences)) state.occurrences = docData.occurrences;
+        if (Array.isArray(docData.monthlyArchive)) state.monthlyArchive = docData.monthlyArchive;
+
         localStorage.setItem(STORAGE_KEYS.data, JSON.stringify({
           credentials: state.credentials,
           settings: state.settings,
@@ -912,13 +989,76 @@
           occurrences: state.occurrences,
           monthlyArchive: state.monthlyArchive
         }));
-      } catch (e) {
-        console.warn('Erro ao salvar dados locais:', e);
+
+        syncColabSelects();
+        if (state.role === 'admin') renderAdminAll();
+        else if (state.role === 'colab') renderColabRecent();
+      } finally {
+        suppressCloudPush = false;
+      }
+    }
+
+    async function initCloudSync() {
+      try {
+        const [{ initializeApp }, { getAuth, signInAnonymously }, { getFirestore, doc, getDoc, setDoc, onSnapshot }] = await Promise.all([
+          import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"),
+          import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"),
+          import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js")
+        ]);
+
+        const app = initializeApp(FIREBASE_CONFIG);
+        const auth = getAuth(app);
+        await signInAnonymously(auth);
+        if (!auth.currentUser) return;
+
+        const db = getFirestore(app);
+        const appId = FIREBASE_CONFIG.projectId || 'avarias-smart';
+        const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'avaria_control', 'state');
+
+        cloudDb = db;
+        cloudFns = { doc, getDoc, setDoc, onSnapshot };
+        cloudDocRef = docRef;
+        cloudSyncReady = true;
+
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          applyCloudSnapshot(snap.data());
+        } else if (state.occurrences.length || state.skus.length || state.monthlyArchive.length) {
+          await setDoc(docRef, {
+            credentials: state.credentials,
+            settings: state.settings,
+            skus: state.skus,
+            occurrences: state.occurrences,
+            monthlyArchive: state.monthlyArchive,
+            updatedAt: Date.now()
+          }, { merge: true });
+        }
+
+        if (cloudUnsubscribe) cloudUnsubscribe();
+        cloudUnsubscribe = onSnapshot(
+          docRef,
+          (docSnap) => {
+            if (docSnap.exists()) applyCloudSnapshot(docSnap.data());
+          },
+          (err) => {
+            console.warn('Erro no listener em tempo real:', err);
+          }
+        );
+      } catch (err) {
+        console.warn('Sincronização em nuvem indisponível no momento; usando modo local:', err);
       }
     }
 
     function saveSession(role) {
+      if (role !== null && role !== 'admin' && role !== 'colab') return;
       state.role = role;
+      if (role) {
+        activeSessionRole = role;
+      } else if (document.body.classList.contains('camera-open') || cameraOpening) {
+        return;
+      } else {
+        activeSessionRole = null;
+      }
       try {
         if (role) {
           sessionStorage.setItem(STORAGE_KEYS.session, role);
@@ -931,8 +1071,10 @@
     }
 
     function getSavedSession() {
+      if (activeSessionRole === 'admin' || activeSessionRole === 'colab') return activeSessionRole;
       try {
-        return sessionStorage.getItem(STORAGE_KEYS.session) || localStorage.getItem(STORAGE_KEYS.session);
+        const s = sessionStorage.getItem(STORAGE_KEYS.session) || localStorage.getItem(STORAGE_KEYS.session);
+        return (s === 'admin' || s === 'colab') ? s : null;
       } catch (e) {
         return null;
       }
@@ -1026,12 +1168,28 @@
       updateAutoShiftPreview();
     }
 
-    function updateSkuPill() {}
+    function ensureLoginGuardObserver() {
+      if (loginGuardObserver) return;
+      const loginView = document.getElementById('login-view');
+      if (!loginView || typeof MutationObserver === 'undefined') return;
+      loginGuardObserver = new MutationObserver(() => {
+        const hasAuth = document.body.dataset.authRole === 'colab' || document.body.dataset.authRole === 'admin';
+        const camOpen = document.body.classList.contains('camera-open');
+        if ((hasAuth || camOpen) && loginView.style.display !== 'none') {
+          loginView.classList.add('hidden');
+          loginView.style.setProperty('display', 'none', 'important');
+        }
+      });
+      loginGuardObserver.observe(loginView, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
 
     function enterApp(role) {
-      const normalized = role === 'admin' ? 'admin' : 'colab';
+      const normalized = (role === 'admin' || role === 'colab')
+        ? role
+        : (getSavedSession() || 'colab');
       saveSession(normalized);
       document.body.dataset.authRole = normalized;
+      ensureLoginGuardObserver();
 
       const loginView = document.getElementById('login-view');
       const appShell = document.getElementById('app-shell');
@@ -1039,7 +1197,11 @@
       const adminView = document.getElementById('admin-view');
       const badge = document.getElementById('header-role-badge');
 
-      if (loginView) loginView.style.display = 'none';
+      if (loginView) {
+        loginView.classList.add('hidden');
+        loginView.style.setProperty('display', 'none', 'important');
+        loginView.style.setProperty('visibility', 'hidden', 'important');
+      }
       if (appShell) {
         appShell.classList.remove('hidden');
         appShell.style.display = 'flex';
@@ -1088,8 +1250,10 @@
     }
 
     function logout(userInitiated = false) {
-      if (!userInitiated) return;
+      if (userInitiated !== true) return;
+      if (cameraOpening || document.body.classList.contains('camera-open')) return;
       closeCameraModal();
+      activeSessionRole = null;
       saveSession(null);
       delete document.body.dataset.authRole;
       const appShell = document.getElementById('app-shell');
@@ -1104,7 +1268,8 @@
       if (adminView) adminView.classList.add('hidden');
       if (loginView) {
         loginView.classList.remove('hidden');
-        loginView.style.display = '';
+        loginView.style.removeProperty('display');
+        loginView.style.removeProperty('visibility');
       }
       document.getElementById('login-pass').value = '';
       showToast('Sessão encerrada.', 'info');
@@ -1229,9 +1394,42 @@
     }
 
     function handleCameraButtonClick(event) {
-      if (event) { event.preventDefault(); event.stopPropagation(); }
-      if (!state.role) state.role = getSavedSession() || 'colab';
-      document.body.dataset.authRole = state.role;
+      if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+      }
+      const activeRole = getSavedSession() || state.role || 'colab';
+      saveSession(activeRole);
+      document.body.dataset.authRole = activeRole;
+      document.body.classList.add('camera-open');
+      ensureLoginGuardObserver();
+
+      const loginView = document.getElementById('login-view');
+      const appShell = document.getElementById('app-shell');
+      const colabView = document.getElementById('colab-view');
+      const adminView = document.getElementById('admin-view');
+      if (loginView) {
+        loginView.classList.add('hidden');
+        loginView.style.setProperty('display', 'none', 'important');
+        loginView.style.setProperty('visibility', 'hidden', 'important');
+      }
+      if (appShell) {
+        appShell.classList.remove('hidden');
+        appShell.style.setProperty('display', 'flex', 'important');
+      }
+      if (activeRole === 'admin') {
+        if (adminView) {
+          adminView.classList.remove('hidden');
+          adminView.style.setProperty('display', 'block', 'important');
+        }
+      } else {
+        if (colabView) {
+          colabView.classList.remove('hidden');
+          colabView.style.setProperty('display', 'block', 'important');
+        }
+      }
+
       openCameraModal();
     }
 
@@ -1241,8 +1439,25 @@
       const modal = document.getElementById('camera-modal');
       const msg = document.getElementById('camera-msg');
       const readerEl = document.getElementById('reader');
-      modal.classList.remove('hidden');
-      msg.textContent = 'Solicitando acesso à câmera...';
+      const activeRole = getSavedSession() || state.role || 'colab';
+      saveSession(activeRole);
+      document.body.dataset.authRole = activeRole;
+      document.body.classList.add('camera-open');
+      if (modal && modal.parentElement !== document.body) {
+        document.body.appendChild(modal);
+      }
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.style.setProperty('display', 'flex', 'important');
+        modal.style.setProperty('z-index', '9999', 'important');
+      }
+      const loginView = document.getElementById('login-view');
+      if (loginView) {
+        loginView.classList.add('hidden');
+        loginView.style.setProperty('display', 'none', 'important');
+        loginView.style.setProperty('visibility', 'hidden', 'important');
+      }
+      if (msg) msg.textContent = 'Solicitando acesso à câmera...';
       if (readerEl) readerEl.innerHTML = 'Iniciando câmera...';
 
       const onScanSuccess = (decodedText) => {
@@ -1271,31 +1486,42 @@
         experimentalFeatures: { useBarCodeDetectorIfSupported: true }
       };
 
+      const startWithCameraId = async () => {
+        if (typeof Html5Qrcode.getCameras === 'function') {
+          const cams = await Html5Qrcode.getCameras();
+          if (Array.isArray(cams) && cams.length) {
+            const backCam = cams.find(c => /back|rear|environment|traseira|tras/i.test(c.label || '')) || cams[cams.length - 1];
+            await html5QrCode.start(backCam.id, scanConfig, onScanSuccess, () => {});
+            return true;
+          }
+        }
+        return false;
+      };
+
       try {
         if (typeof Html5Qrcode !== 'undefined') {
           if (html5QrCode) await safeStopCamera();
           html5QrCode = formats ? new Html5Qrcode('reader', { formatsToSupport: formats, verbose: false }) : new Html5Qrcode('reader');
-          let started = false;
           try {
-            const cameras = await Html5Qrcode.getCameras();
-            if (cameras && cameras.length > 0) {
-              const backCam = cameras.find(c => /back|rear|traseira|environment/i.test(c.label || '')) || cameras[cameras.length - 1];
-              await html5QrCode.start(backCam.id, scanConfig, onScanSuccess, () => {});
-              started = true;
-            }
-          } catch (e) {}
-          if (!started) {
             await html5QrCode.start({ facingMode: { ideal: 'environment' } }, scanConfig, onScanSuccess, () => {});
+          } catch (primaryErr) {
+            const usedId = await startWithCameraId();
+            if (!usedId) {
+              await html5QrCode.start({ facingMode: 'user' }, scanConfig, onScanSuccess, () => {});
+            }
           }
-          msg.textContent = 'Câmera ativa! Aponte para o código de barras.';
+          if (msg) msg.textContent = 'Câmera ativa! Aponte para o código de barras.';
           return;
         }
         throw new Error('Html5Qrcode indisponível');
       } catch (err) {
         const startedNative = await startNativeBarcodeFallback(readerEl, msg, onScanSuccess);
         if (!startedNative) {
-          if (readerEl) readerEl.innerHTML = '<div class="p-4 text-xs text-slate-300">Câmera bloqueada neste navegador. Use "Tirar Foto do Código" ou digite o EAN abaixo.</div>';
-          msg.textContent = 'Use a foto nativa ou o campo manual abaixo.';
+          const reason = !window.isSecureContext
+            ? 'A câmera exige HTTPS (ou localhost) para abrir.'
+            : 'Permissão negada ou câmera ocupada. Use "Tirar Foto do Código" ou digite o EAN abaixo.';
+          if (readerEl) readerEl.innerHTML = `<div class="p-4 text-xs text-slate-300">${reason}</div>`;
+          if (msg) msg.textContent = reason;
         }
       } finally {
         cameraOpening = false;
@@ -1400,8 +1626,21 @@
 
     async function closeCameraModal() {
       await safeStopCamera();
+      document.body.classList.remove('camera-open');
       const modal = document.getElementById('camera-modal');
-      if (modal) modal.classList.add('hidden');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.style.removeProperty('display');
+        modal.style.removeProperty('z-index');
+      }
+      const activeRole = getSavedSession() || state.role;
+      const loginView = document.getElementById('login-view');
+      if (loginView && (activeRole === 'colab' || activeRole === 'admin')) {
+        loginView.classList.add('hidden');
+        loginView.style.setProperty('display', 'none', 'important');
+        loginView.style.setProperty('visibility', 'hidden', 'important');
+        document.body.dataset.authRole = activeRole;
+      }
       cameraOpening = false;
     }
 
@@ -1636,7 +1875,7 @@
         <button type="button" onclick="saveConfigItemEdit('${listKey}', ${idx})"
           class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">Salvar</button>
         <button type="button" onclick="renderSettingsPanel()"
-          class="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-[11px] font-semibold">Cancelar</button>
+          class="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-[11px] font-semibold">Cancelar</button>
       `;
     }
 
@@ -2249,6 +2488,7 @@
       loadData();
       syncColabSelects();
       updateAutoShiftPreview();
+      ensureLoginGuardObserver();
       setInterval(updateAutoShiftPreview, 60000);
       const skuEl = document.getElementById('inp-sku');
       if (skuEl) {
@@ -2256,8 +2496,14 @@
           if (!document.getElementById('inp-ean')?.value.trim() && skuEl.value.trim()) lookupEan(skuEl.value.trim());
         });
       }
+      const camBtn = document.getElementById('btn-open-camera');
+      if (camBtn) {
+        camBtn.type = 'button';
+        camBtn.onclick = (ev) => handleCameraButtonClick(ev);
+      }
       const savedRole = getSavedSession();
       if (savedRole === 'admin' || savedRole === 'colab') enterApp(savedRole);
+      initCloudSync();
     });
   </script>
 </body>
