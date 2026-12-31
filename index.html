@@ -952,15 +952,21 @@
         occurrences: state.occurrences,
         monthlyArchive: state.monthlyArchive
       };
+      let safePayload = payload;
       try {
-        localStorage.setItem(STORAGE_KEYS.data, JSON.stringify(payload));
+        safePayload = JSON.parse(JSON.stringify(payload));
+      } catch (e) {
+        console.warn('Erro ao sanitizar payload:', e);
+      }
+      try {
+        localStorage.setItem(STORAGE_KEYS.data, JSON.stringify(safePayload));
       } catch (e) {
         console.warn('Erro ao salvar dados locais:', e);
       }
       if (!suppressCloudPush && cloudSyncReady && cloudDb && cloudFns && cloudDocRef) {
         setCloudStatus('Nuvem: Salvando...', 'info');
         cloudFns.setDoc(cloudDocRef, {
-          ...payload,
+          ...safePayload,
           updatedAt: Date.now()
         }, { merge: true }).then(() => {
           setCloudStatus('Nuvem: Sincronizado', 'ok');
@@ -1034,7 +1040,8 @@
         }
 
         const db = getFirestore(app);
-        const appId = FIREBASE_CONFIG.projectId || 'avarias-smart';
+        const rawAppId = String(FIREBASE_CONFIG.projectId || 'avarias-smart').trim();
+        const appId = rawAppId.replace(/[^a-zA-Z0-9_-]/g, '_') || 'avarias-smart';
         const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'avaria_control', 'state');
 
         cloudDb = db;
@@ -1043,18 +1050,27 @@
         cloudSyncReady = true;
         setCloudStatus('Nuvem: Online', 'ok');
 
-        const snap = await getDoc(docRef);
-        if (snap.exists()) {
-          applyCloudSnapshot(snap.data());
-        } else {
-          await setDoc(docRef, {
-            credentials: state.credentials,
-            settings: state.settings,
-            skus: state.skus,
-            occurrences: state.occurrences,
-            monthlyArchive: state.monthlyArchive,
-            updatedAt: Date.now()
-          }, { merge: true });
+        const safeInitialPayload = JSON.parse(JSON.stringify({
+          credentials: state.credentials,
+          settings: state.settings,
+          skus: state.skus,
+          occurrences: state.occurrences,
+          monthlyArchive: state.monthlyArchive
+        }));
+
+        try {
+          const snap = await getDoc(docRef);
+          if (snap.exists()) {
+            applyCloudSnapshot(snap.data());
+          } else {
+            await setDoc(docRef, {
+              ...safeInitialPayload,
+              updatedAt: Date.now()
+            }, { merge: true });
+          }
+        } catch (docErr) {
+          console.error('Erro na leitura/criação inicial do Firestore:', docErr);
+          setCloudStatus(`Nuvem: Erro (${docErr?.code || 'doc'})`, 'err');
         }
 
         if (cloudUnsubscribe) cloudUnsubscribe();
