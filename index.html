@@ -888,7 +888,9 @@
     let cloudDb = null;
     let cloudFns = null;
     let cloudDocRef = null;
+    let cloudSkuCatalogBaseRef = null;
     let cloudUnsubscribe = null;
+    let cloudSkuUnsubscribe = null;
     let loginGuardObserver = null;
     let activeSessionRole = null;
     let cameraSessionLockUntil = 0;
@@ -944,7 +946,27 @@
       }
     }
 
-    function saveData() {
+    async function syncSkusCatalogToCloud(skusList) {
+      if (!cloudSyncReady || !cloudDb || !cloudFns || !cloudSkuCatalogBaseRef) return;
+      const list = Array.isArray(skusList) ? skusList : [];
+      if (!list.length) return;
+
+      // Divide em blocos de ~600 SKUs para respeitar o limite de 1 MiB por documento do Firestore
+      // sem cortar a quantidade total importada (ex.: 9.000+ SKUs).
+      const chunkSize = 600;
+      const totalChunks = Math.ceil(list.length / chunkSize);
+      const metaRef = cloudFns.doc(cloudSkuCatalogBaseRef, 'meta');
+      await cloudFns.setDoc(metaRef, { totalSkus: list.length, totalChunks, updatedAt: Date.now() });
+
+      for (let i = 0; i < totalChunks; i++) {
+        const slice = list.slice(i * chunkSize, (i + 1) * chunkSize);
+        const chunkRef = cloudFns.doc(cloudSkuCatalogBaseRef, `chunk_${String(i).padStart(3, '0')}`);
+        await cloudFns.setDoc(chunkRef, { index: i, items: slice, updatedAt: Date.now() });
+      }
+    }
+
+    function saveData(options = {}) {
+      const { syncSkus = false } = options;
       const payload = {
         credentials: state.credentials,
         settings: state.settings,
@@ -965,37 +987,18 @@
       }
       if (!suppressCloudPush && cloudSyncReady && cloudDb && cloudFns && cloudDocRef) {
         setCloudStatus('Nuvem: Salvando...', 'info');
+        // Mantém a base de SKUs 100% local no aparelho para suportar 9.000+ itens
+        // sem estourar o limite de 1 MiB por documento do Firestore.
         const cloudPayload = {
           credentials: safePayload.credentials || {},
           settings: safePayload.settings || {},
-          skus: Array.isArray(safePayload.skus) ? safePayload.skus : [],
           occurrences: Array.isArray(safePayload.occurrences) ? safePayload.occurrences : [],
           monthlyArchive: Array.isArray(safePayload.monthlyArchive) ? safePayload.monthlyArchive : [],
           updatedAt: Date.now()
         };
 
-        // Firestore rejeita documentos maiores que ~1 MiB com invalid-argument.
-        // Se a planilha de SKUs for muito grande, cortamos apenas o array `skus` enviado
-        // ao documento único para salvar ocorrências/configurações sem quebrar a nuvem.
-        let serialized = JSON.stringify(cloudPayload);
-        let skusTruncatedForCloud = false;
-        if (serialized.length > 850000 && Array.isArray(cloudPayload.skus) && cloudPayload.skus.length > 0) {
-          skusTruncatedForCloud = true;
-          const keepCount = Math.max(0, Math.floor(cloudPayload.skus.length * 0.25));
-          cloudPayload.skus = cloudPayload.skus.slice(0, keepCount);
-          serialized = JSON.stringify(cloudPayload);
-          if (serialized.length > 850000) {
-            cloudPayload.skus = [];
-          }
-        }
-
         cloudFns.setDoc(cloudDocRef, cloudPayload, { merge: true }).then(() => {
-          if (skusTruncatedForCloud) {
-            setCloudStatus('Nuvem: Online (SKUs grandes)', 'info');
-            showToast('SKUs salvos no aparelho; planilha grande demais para o doc único da nuvem.', 'info');
-          } else {
-            setCloudStatus('Nuvem: Sincronizado', 'ok');
-          }
+          setCloudStatus('Nuvem: Sincronizado', 'ok');
         }).catch((err) => {
           console.error('Falha ao sincronizar com nuvem:', err);
           setCloudStatus(`Nuvem: Erro (${err?.code || 'permissão'})`, 'err');
@@ -1028,7 +1031,7 @@
             tolerances: { ...state.settings.tolerances, ...(docData.settings.tolerances || {}) }
           };
         }
-        if (Array.isArray(docData.skus)) state.skus = docData.skus;
+        // Não sobrescreve state.skus com dados da nuvem: os SKUs ficam 100% locais no aparelho.
         if (Array.isArray(docData.occurrences)) state.occurrences = docData.occurrences;
         if (Array.isArray(docData.monthlyArchive)) state.monthlyArchive = docData.monthlyArchive;
 
@@ -1048,10 +1051,45 @@
       }
     }
 
+    async function loadSkuCatalogChunksFromCloud() {
+      if (!cloudSyncReady || !cloudDb || !cloudFns || !cloudSkuCatalogBaseRef) return;
+      try {
+        const metaRef = cloudFns.doc(cloudSkuCatalogBaseRef, 'meta');
+        const metaSnap = await cloudFns.getDoc(metaRef);
+        if (!metaSnap.exists()) return;
+        const { totalChunks = 0, totalSkus = 0 } = metaSnap.data() || {};
+        if (!totalChunks || totalSkus <= state.skus.length) return;
+
+        const collected = [];
+        for (let i = 0; i < totalChunks; i++) {
+          const chunkRef = cloudFns.doc(cloudSkuCatalogBaseRef, `chunk_${String(i).padStart(3, '0')}`);
+          const chunkSnap = await cloudFns.getDoc(chunkRef);
+          if (chunkSnap.exists() && Array.isArray(chunkSnap.data()?.items)) {
+            collected.push(...chunkSnap.data().items);
+          }
+        }
+        if (collected.length) {
+          suppressCloudPush = true;
+          state.skus = collected;
+          localStorage.setItem(STORAGE_KEYS.data, JSON.stringify({
+            credentials: state.credentials,
+            settings: state.settings,
+            skus: state.skus,
+            occurrences: state.occurrences,
+            monthlyArchive: state.monthlyArchive
+          }));
+          suppressCloudPush = false;
+          if (state.role === 'admin') renderAdminAll();
+        }
+      } catch (e) {
+        console.warn('Falha ao carregar chunks de SKUs:', e);
+      }
+    }
+
     async function initCloudSync() {
       try {
         setCloudStatus('Nuvem: Conectando...', 'info');
-        const [{ initializeApp }, { getAuth, signInAnonymously }, { getFirestore, doc, getDoc, setDoc, onSnapshot }] = await Promise.all([
+        const [{ initializeApp }, { getAuth, signInAnonymously }, { getFirestore, doc, collection, getDoc, setDoc, onSnapshot }] = await Promise.all([
           import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"),
           import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"),
           import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js")
@@ -1069,17 +1107,18 @@
         const rawAppId = String(FIREBASE_CONFIG.projectId || 'avarias-smart').trim();
         const appId = rawAppId.replace(/[^a-zA-Z0-9_-]/g, '_') || 'avarias-smart';
         const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'avaria_control', 'state');
+        const skuCatalogBaseRef = collection(db, 'artifacts', appId, 'public', 'data', 'avaria_control_skus');
 
         cloudDb = db;
-        cloudFns = { doc, getDoc, setDoc, onSnapshot };
+        cloudFns = { doc, collection, getDoc, setDoc, onSnapshot };
         cloudDocRef = docRef;
+        cloudSkuCatalogBaseRef = skuCatalogBaseRef;
         cloudSyncReady = true;
         setCloudStatus('Nuvem: Online', 'ok');
 
         const safeInitialPayload = JSON.parse(JSON.stringify({
           credentials: state.credentials,
           settings: state.settings,
-          skus: state.skus,
           occurrences: state.occurrences,
           monthlyArchive: state.monthlyArchive
         }));
@@ -1088,11 +1127,15 @@
           const snap = await getDoc(docRef);
           if (snap.exists()) {
             applyCloudSnapshot(snap.data());
+            await loadSkuCatalogChunksFromCloud();
           } else {
             await setDoc(docRef, {
               ...safeInitialPayload,
               updatedAt: Date.now()
             }, { merge: true });
+            if (Array.isArray(state.skus) && state.skus.length > 600) {
+              await syncSkusCatalogToCloud(state.skus);
+            }
           }
         } catch (docErr) {
           console.error('Erro na leitura/criação inicial do Firestore:', docErr);
@@ -1110,6 +1153,17 @@
             setCloudStatus(`Nuvem: Erro (${err?.code || 'listener'})`, 'err');
           }
         );
+
+        if (cloudSkuUnsubscribe) cloudSkuUnsubscribe();
+        const metaRef = doc(skuCatalogBaseRef, 'meta');
+        cloudSkuUnsubscribe = onSnapshot(metaRef, (metaSnap) => {
+          if (metaSnap.exists()) {
+            const { totalSkus = 0 } = metaSnap.data() || {};
+            if (totalSkus > state.skus.length) {
+              loadSkuCatalogChunksFromCloud();
+            }
+          }
+        }, () => {});
       } catch (err) {
         console.error('Sincronização em nuvem indisponível:', err);
         setCloudStatus(`Nuvem: Erro (${err?.code || 'offline'})`, 'err');
@@ -1137,10 +1191,13 @@
       if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
       const cleaned = String(raw || '')
         .replace(/R\$/gi, '')
-        .replace(/\s+/g, '')
-        .replace(/\.(?=\d{3}(,|$))/g, '')
-        .replace(',', '.');
-      const num = parseFloat(cleaned);
+        .replace(/[^\d.,-]/g, '')
+        .trim();
+      if (!cleaned) return 0;
+      const normalized = cleaned.includes(',')
+        ? cleaned.replace(/\./g, '').replace(',', '.')
+        : cleaned;
+      const num = parseFloat(normalized);
       return Number.isFinite(num) ? num : 0;
     }
 
@@ -1184,7 +1241,8 @@
         const cdEl = document.getElementById('inp-cd');
         if (skuEl && found.sku) skuEl.value = found.sku;
         if (descEl && found.desc) descEl.value = found.desc;
-        if (priceEl && found.price !== undefined) priceEl.value = Number(found.price || 0).toFixed(2);
+        const resolvedPrice = parsePriceValue(found.price ?? found.preco ?? found.valor ?? 0);
+        if (priceEl) priceEl.value = resolvedPrice.toFixed(2);
         if (stationEl && found.station) stationEl.value = found.station;
         if (cdEl && found.cd) cdEl.value = found.cd;
         if (statusEl) {
@@ -2460,7 +2518,7 @@
             const rawCd = String(pickRowValue(normRow, ['cd', 'cdfilial', 'filial', 'centrodedistribuicao'])).trim();
             const cd = normalizeCdFromValue(rawCd, rawEan, rawCode);
             const cleanEan = rawEan.replace(/\b(CD\s*)?(FARMA|PHARMA|HB)\b[:\-–]?\s*\d*/gi, '').trim();
-            const rawPrice = pickRowValue(normRow, ['valorunitario', 'valorunit', 'valor', 'preco', 'precounitario', 'vlunit', 'vlunitario', 'custo', 'vlr']);
+            const rawPrice = pickRowValue(normRow, ['cmedioprecovenda', 'cmedio', 'precovenda', 'valorunitario', 'valorunit', 'valor', 'preco', 'precounitario', 'vlunit', 'vlunitario', 'custo', 'vlr']);
             const rawCategory = pickRowValue(normRow, ['categoria', 'tipo', 'grupo', 'linha', 'familia', 'segmento', 'classificacao']);
             const desc = String(pickRowValue(normRow, ['descricao', 'descricaoproduto', 'produto', 'nome', 'material'])).trim();
             const safePrice = parsePriceValue(rawPrice);
@@ -2477,9 +2535,9 @@
 
           if (!parsed.length) { showToast('Nenhum produto válido encontrado na planilha.', 'error'); return; }
           state.skus = parsed;
-          saveData();
+          saveData({ syncSkus: true });
           renderAdminAll();
-          showToast(`${parsed.length} produtos importados e salvos!`, 'success');
+          showToast(`${parsed.length} produtos importados e salvos (base completa preservada)!`, 'success');
         } catch (err) {
           console.error('Erro ao importar Excel:', err);
           showToast('Erro ao ler a planilha Excel.', 'error');
