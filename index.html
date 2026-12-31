@@ -965,11 +965,37 @@
       }
       if (!suppressCloudPush && cloudSyncReady && cloudDb && cloudFns && cloudDocRef) {
         setCloudStatus('Nuvem: Salvando...', 'info');
-        cloudFns.setDoc(cloudDocRef, {
-          ...safePayload,
+        const cloudPayload = {
+          credentials: safePayload.credentials || {},
+          settings: safePayload.settings || {},
+          skus: Array.isArray(safePayload.skus) ? safePayload.skus : [],
+          occurrences: Array.isArray(safePayload.occurrences) ? safePayload.occurrences : [],
+          monthlyArchive: Array.isArray(safePayload.monthlyArchive) ? safePayload.monthlyArchive : [],
           updatedAt: Date.now()
-        }, { merge: true }).then(() => {
-          setCloudStatus('Nuvem: Sincronizado', 'ok');
+        };
+
+        // Firestore rejeita documentos maiores que ~1 MiB com invalid-argument.
+        // Se a planilha de SKUs for muito grande, cortamos apenas o array `skus` enviado
+        // ao documento único para salvar ocorrências/configurações sem quebrar a nuvem.
+        let serialized = JSON.stringify(cloudPayload);
+        let skusTruncatedForCloud = false;
+        if (serialized.length > 850000 && Array.isArray(cloudPayload.skus) && cloudPayload.skus.length > 0) {
+          skusTruncatedForCloud = true;
+          const keepCount = Math.max(0, Math.floor(cloudPayload.skus.length * 0.25));
+          cloudPayload.skus = cloudPayload.skus.slice(0, keepCount);
+          serialized = JSON.stringify(cloudPayload);
+          if (serialized.length > 850000) {
+            cloudPayload.skus = [];
+          }
+        }
+
+        cloudFns.setDoc(cloudDocRef, cloudPayload, { merge: true }).then(() => {
+          if (skusTruncatedForCloud) {
+            setCloudStatus('Nuvem: Online (SKUs grandes)', 'info');
+            showToast('SKUs salvos no aparelho; planilha grande demais para o doc único da nuvem.', 'info');
+          } else {
+            setCloudStatus('Nuvem: Sincronizado', 'ok');
+          }
         }).catch((err) => {
           console.error('Falha ao sincronizar com nuvem:', err);
           setCloudStatus(`Nuvem: Erro (${err?.code || 'permissão'})`, 'err');
@@ -2437,7 +2463,16 @@
             const rawPrice = pickRowValue(normRow, ['valorunitario', 'valorunit', 'valor', 'preco', 'precounitario', 'vlunit', 'vlunitario', 'custo', 'vlr']);
             const rawCategory = pickRowValue(normRow, ['categoria', 'tipo', 'grupo', 'linha', 'familia', 'segmento', 'classificacao']);
             const desc = String(pickRowValue(normRow, ['descricao', 'descricaoproduto', 'produto', 'nome', 'material'])).trim();
-            return { sku: rawCode, ean: cleanEan || rawEan, desc, category: normalizeProductCategory(rawCategory, desc), station: rawStation, cd, price: parsePriceValue(rawPrice) };
+            const safePrice = parsePriceValue(rawPrice);
+            return {
+              sku: rawCode.slice(0, 80),
+              ean: (cleanEan || rawEan).slice(0, 80),
+              desc: desc.slice(0, 200),
+              category: normalizeProductCategory(rawCategory, desc).slice(0, 60),
+              station: rawStation.slice(0, 100),
+              cd: String(cd || 'CD Nazária').slice(0, 60),
+              price: Number.isFinite(safePrice) ? Number(safePrice.toFixed(2)) : 0
+            };
           }).filter(x => x.desc || x.ean || x.sku);
 
           if (!parsed.length) { showToast('Nenhum produto válido encontrado na planilha.', 'error'); return; }
@@ -2446,6 +2481,7 @@
           renderAdminAll();
           showToast(`${parsed.length} produtos importados e salvos!`, 'success');
         } catch (err) {
+          console.error('Erro ao importar Excel:', err);
           showToast('Erro ao ler a planilha Excel.', 'error');
         }
       };
