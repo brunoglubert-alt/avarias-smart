@@ -122,6 +122,7 @@
           <div class="min-w-0">
             <h2 class="font-bold text-sm sm:text-base leading-tight truncate">AvariaControl — Nazária</h2>
             <p id="header-role-badge" class="text-xs text-slate-500 dark:text-slate-400 truncate">Sessão ativa</p>
+            <p id="cloud-status-badge" class="text-[11px] font-semibold text-amber-600 dark:text-amber-400 truncate">Nuvem: Conectando...</p>
           </div>
         </div>
 
@@ -890,6 +891,7 @@
     let cloudUnsubscribe = null;
     let loginGuardObserver = null;
     let activeSessionRole = null;
+    let cameraSessionLockUntil = 0;
 
     const FIREBASE_CONFIG = {
       apiKey: "AIzaSyCXyMjB97usJbbkKPjuyRgsZId6CTkGdSU",
@@ -956,13 +958,29 @@
         console.warn('Erro ao salvar dados locais:', e);
       }
       if (!suppressCloudPush && cloudSyncReady && cloudDb && cloudFns && cloudDocRef) {
+        setCloudStatus('Nuvem: Salvando...', 'info');
         cloudFns.setDoc(cloudDocRef, {
           ...payload,
           updatedAt: Date.now()
-        }, { merge: true }).catch((err) => {
-          console.warn('Falha ao sincronizar com nuvem:', err);
+        }, { merge: true }).then(() => {
+          setCloudStatus('Nuvem: Sincronizado', 'ok');
+        }).catch((err) => {
+          console.error('Falha ao sincronizar com nuvem:', err);
+          setCloudStatus(`Nuvem: Erro (${err?.code || 'permissão'})`, 'err');
+          showToast(`Erro ao gravar na nuvem: ${err?.code || err?.message || 'verifique Rules'}`, 'error');
         });
       }
+    }
+
+    function setCloudStatus(text, level = 'info') {
+      const el = document.getElementById('cloud-status-badge');
+      if (!el) return;
+      el.textContent = text;
+      el.className = level === 'ok'
+        ? 'text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 truncate'
+        : level === 'err'
+        ? 'text-[11px] font-semibold text-rose-600 dark:text-rose-400 truncate'
+        : 'text-[11px] font-semibold text-amber-600 dark:text-amber-400 truncate';
     }
 
     function applyCloudSnapshot(docData) {
@@ -1000,6 +1018,7 @@
 
     async function initCloudSync() {
       try {
+        setCloudStatus('Nuvem: Conectando...', 'info');
         const [{ initializeApp }, { getAuth, signInAnonymously }, { getFirestore, doc, getDoc, setDoc, onSnapshot }] = await Promise.all([
           import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"),
           import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"),
@@ -1009,7 +1028,10 @@
         const app = initializeApp(FIREBASE_CONFIG);
         const auth = getAuth(app);
         await signInAnonymously(auth);
-        if (!auth.currentUser) return;
+        if (!auth.currentUser) {
+          setCloudStatus('Nuvem: Sem auth anônima', 'err');
+          return;
+        }
 
         const db = getFirestore(app);
         const appId = FIREBASE_CONFIG.projectId || 'avarias-smart';
@@ -1019,11 +1041,12 @@
         cloudFns = { doc, getDoc, setDoc, onSnapshot };
         cloudDocRef = docRef;
         cloudSyncReady = true;
+        setCloudStatus('Nuvem: Online', 'ok');
 
         const snap = await getDoc(docRef);
         if (snap.exists()) {
           applyCloudSnapshot(snap.data());
-        } else if (state.occurrences.length || state.skus.length || state.monthlyArchive.length) {
+        } else {
           await setDoc(docRef, {
             credentials: state.credentials,
             settings: state.settings,
@@ -1041,21 +1064,105 @@
             if (docSnap.exists()) applyCloudSnapshot(docSnap.data());
           },
           (err) => {
-            console.warn('Erro no listener em tempo real:', err);
+            console.error('Erro no listener em tempo real:', err);
+            setCloudStatus(`Nuvem: Erro (${err?.code || 'listener'})`, 'err');
           }
         );
       } catch (err) {
-        console.warn('Sincronização em nuvem indisponível no momento; usando modo local:', err);
+        console.error('Sincronização em nuvem indisponível:', err);
+        setCloudStatus(`Nuvem: Erro (${err?.code || 'offline'})`, 'err');
+        showToast(`Firebase: ${err?.code || err?.message || 'falha na conexão'}`, 'error');
+      }
+    }
+    function normalizeHeaderKey(key) {
+      return String(key || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+    }
+
+    function pickRowValue(normRow, keys) {
+      for (const k of keys) {
+        if (Object.prototype.hasOwnProperty.call(normRow, k) && normRow[k] !== '') {
+          return normRow[k];
+        }
+      }
+      return '';
+    }
+
+    function parsePriceValue(raw) {
+      if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+      const cleaned = String(raw || '')
+        .replace(/R\$/gi, '')
+        .replace(/\s+/g, '')
+        .replace(/\.(?=\d{3}(,|$))/g, '')
+        .replace(',', '.');
+      const num = parseFloat(cleaned);
+      return Number.isFinite(num) ? num : 0;
+    }
+
+    function normalizeCdFromValue(rawCd, rawEan = '', rawCode = '') {
+      const combined = `${rawCd || ''} ${rawEan || ''} ${rawCode || ''}`.toLowerCase();
+      if (combined.includes('hb') || /\b17\b/.test(combined)) return 'CD HB (17)';
+      if (combined.includes('farma') || combined.includes('pharma') || /\b9\b/.test(combined)) return 'CD Farma (9)';
+      return (rawCd || 'CD Nazária').trim() || 'CD Nazária';
+    }
+
+    function normalizeProductCategory(rawCategory, desc = '') {
+      const txt = `${rawCategory || ''} ${desc || ''}`.toLowerCase();
+      if (txt.includes('psicotr') || txt.includes('controlado')) return 'Psicotrópico';
+      if (txt.includes('termol') || txt.includes('geladeira') || txt.includes('frio')) return 'Termolábeis';
+      if (txt.includes('gelinho') || txt.includes('gelo')) return 'Gelinho';
+      if (txt.includes('fralda')) return 'Fralda';
+      if (txt.includes('perfum') || txt.includes('colonia') || txt.includes('desodorante')) return 'Perfumaria';
+      if (txt.includes('medic') || txt.includes('comprimido') || txt.includes('xarope') || txt.includes('dipirona')) return 'Medicamento';
+      const custom = (state.settings?.categories || []).find(c => c.toLowerCase() === String(rawCategory || '').trim().toLowerCase());
+      return custom || 'Medicamento';
+    }
+
+    function lookupEan(code) {
+      const clean = String(code || '').trim();
+      const statusEl = document.getElementById('ean-status');
+      if (!clean) {
+        if (statusEl) {
+          statusEl.textContent = 'Aguardando leitura do código...';
+          statusEl.className = 'text-xs text-slate-500 dark:text-slate-400';
+        }
+        return;
+      }
+      const found = state.skus.find(s =>
+        String(s.ean || '').trim() === clean || String(s.sku || '').trim() === clean
+      );
+      if (found) {
+        const skuEl = document.getElementById('inp-sku');
+        const descEl = document.getElementById('inp-desc');
+        const priceEl = document.getElementById('inp-price');
+        const stationEl = document.getElementById('inp-station');
+        const cdEl = document.getElementById('inp-cd');
+        if (skuEl && found.sku) skuEl.value = found.sku;
+        if (descEl && found.desc) descEl.value = found.desc;
+        if (priceEl && found.price !== undefined) priceEl.value = Number(found.price || 0).toFixed(2);
+        if (stationEl && found.station) stationEl.value = found.station;
+        if (cdEl && found.cd) cdEl.value = found.cd;
+        if (statusEl) {
+          statusEl.textContent = `SKU encontrado: ${found.desc || clean} (${found.cd || 'CD Nazária'})`;
+          statusEl.className = 'text-xs text-emerald-600 dark:text-emerald-400 font-semibold';
+        }
+      } else if (statusEl) {
+        statusEl.textContent = `Código ${clean} não encontrado na base de SKUs (preencha manualmente).`;
+        statusEl.className = 'text-xs text-amber-600 dark:text-amber-400';
       }
     }
 
     function saveSession(role) {
       if (role !== null && role !== 'admin' && role !== 'colab') return;
+      if (role === null && (document.body.classList.contains('camera-open') || cameraOpening || Date.now() < cameraSessionLockUntil)) {
+        return;
+      }
       state.role = role;
       if (role) {
         activeSessionRole = role;
-      } else if (document.body.classList.contains('camera-open') || cameraOpening) {
-        return;
       } else {
         activeSessionRole = null;
       }
@@ -1063,7 +1170,7 @@
         if (role) {
           sessionStorage.setItem(STORAGE_KEYS.session, role);
           localStorage.setItem(STORAGE_KEYS.session, role);
-        } else {
+        } else if (Date.now() >= cameraSessionLockUntil) {
           sessionStorage.removeItem(STORAGE_KEYS.session);
           localStorage.removeItem(STORAGE_KEYS.session);
         }
@@ -1173,17 +1280,25 @@
       const loginView = document.getElementById('login-view');
       if (!loginView || typeof MutationObserver === 'undefined') return;
       loginGuardObserver = new MutationObserver(() => {
-        const hasAuth = document.body.dataset.authRole === 'colab' || document.body.dataset.authRole === 'admin';
-        const camOpen = document.body.classList.contains('camera-open');
-        if ((hasAuth || camOpen) && loginView.style.display !== 'none') {
+        const saved = getSavedSession();
+        const hasAuth = document.body.dataset.authRole === 'colab' || document.body.dataset.authRole === 'admin' || saved === 'colab' || saved === 'admin';
+        const camOpen = document.body.classList.contains('camera-open') || cameraOpening;
+        if (!hasAuth && !camOpen) return;
+        const targetRole = saved || document.body.dataset.authRole || 'colab';
+        document.body.dataset.authRole = targetRole;
+        if (loginView.style.display !== 'none' || !loginView.classList.contains('hidden')) {
           loginView.classList.add('hidden');
           loginView.style.setProperty('display', 'none', 'important');
+          loginView.style.setProperty('visibility', 'hidden', 'important');
+          loginView.setAttribute('aria-hidden', 'true');
         }
       });
       loginGuardObserver.observe(loginView, { attributes: true, attributeFilter: ['style', 'class'] });
     }
 
     function enterApp(role) {
+      cameraSessionLockUntil = 0;
+      document.body.classList.remove('camera-open');
       const normalized = (role === 'admin' || role === 'colab')
         ? role
         : (getSavedSession() || 'colab');
@@ -1201,33 +1316,27 @@
         loginView.classList.add('hidden');
         loginView.style.setProperty('display', 'none', 'important');
         loginView.style.setProperty('visibility', 'hidden', 'important');
+        loginView.setAttribute('aria-hidden', 'true');
       }
       if (appShell) {
         appShell.classList.remove('hidden');
-        appShell.style.display = 'flex';
+        appShell.style.setProperty('display', 'flex', 'important');
       }
-
+      if (colabView) colabView.classList.add('hidden');
+      if (adminView) adminView.classList.add('hidden');
       if (normalized === 'admin') {
         if (adminView) {
           adminView.classList.remove('hidden');
-          adminView.style.display = 'block';
+          adminView.style.setProperty('display', 'block', 'important');
         }
-        if (colabView) {
-          colabView.classList.add('hidden');
-          colabView.style.display = 'none';
-        }
-        if (badge) badge.textContent = 'Administrador';
+        if (badge) badge.textContent = 'Administrador • Acesso Completo';
         renderAdminAll();
       } else {
         if (colabView) {
           colabView.classList.remove('hidden');
-          colabView.style.display = 'block';
+          colabView.style.setProperty('display', 'block', 'important');
         }
-        if (adminView) {
-          adminView.classList.add('hidden');
-          adminView.style.display = 'none';
-        }
-        if (badge) badge.textContent = 'Colaborador';
+        if (badge) badge.textContent = 'Colaborador • Registro de Avarias';
         setTodayDate();
         syncColabSelects();
         renderColabRecent();
@@ -1236,201 +1345,84 @@
 
     function handleLogin(event) {
       event.preventDefault();
-      const user = (document.getElementById('login-user').value || '').trim().toLowerCase();
-      const pass = document.getElementById('login-pass').value || '';
-      const account = state.credentials[user];
-
-      if (account && pass === account.pass) {
-        const targetRole = account.role || (user === 'admin' ? 'admin' : 'colab');
-        enterApp(targetRole);
-        showToast(`Bem-vindo, ${user}!`, 'success');
-      } else {
+      const user = (document.getElementById('login-user')?.value || '').trim().toLowerCase();
+      const pass = document.getElementById('login-pass')?.value || '';
+      const entry = state.credentials[user];
+      if (!entry || entry.pass !== pass) {
         showToast('Usuário ou senha inválidos.', 'error');
+        return;
       }
+      const role = entry.role || (user === 'admin' ? 'admin' : 'colab');
+      enterApp(role);
+      showToast(`Bem-vindo, ${user}!`, 'success');
     }
 
     function logout(userInitiated = false) {
-      if (userInitiated !== true) return;
-      if (cameraOpening || document.body.classList.contains('camera-open')) return;
+      if (!userInitiated) return;
+      if (document.body.classList.contains('camera-open') || cameraOpening) return;
       closeCameraModal();
+      cameraSessionLockUntil = 0;
       activeSessionRole = null;
       saveSession(null);
       delete document.body.dataset.authRole;
       const appShell = document.getElementById('app-shell');
       const loginView = document.getElementById('login-view');
-      const colabView = document.getElementById('colab-view');
-      const adminView = document.getElementById('admin-view');
       if (appShell) {
         appShell.classList.add('hidden');
-        appShell.style.display = 'none';
+        appShell.style.removeProperty('display');
       }
-      if (colabView) colabView.classList.add('hidden');
-      if (adminView) adminView.classList.add('hidden');
       if (loginView) {
         loginView.classList.remove('hidden');
         loginView.style.removeProperty('display');
         loginView.style.removeProperty('visibility');
+        loginView.removeAttribute('aria-hidden');
       }
-      document.getElementById('login-pass').value = '';
-      showToast('Sessão encerrada.', 'info');
+      const passEl = document.getElementById('login-pass');
+      if (passEl) passEl.value = '';
     }
 
     function openRecoveryModal() {
-      document.getElementById('recovery-modal').classList.remove('hidden');
+      const m = document.getElementById('recovery-modal');
+      if (m) m.classList.remove('hidden');
     }
 
     function closeRecoveryModal() {
-      document.getElementById('recovery-modal').classList.add('hidden');
+      const m = document.getElementById('recovery-modal');
+      if (m) m.classList.add('hidden');
     }
 
     function confirmPasswordReset() {
-      const user = (document.getElementById('rec-user').value || '').trim().toLowerCase();
-      const newPass = document.getElementById('rec-pass').value || '';
-      if (!state.credentials[user]) {
-        showToast('Informe um usuário válido.', 'error');
+      const user = (document.getElementById('rec-user')?.value || '').trim().toLowerCase();
+      const pass = (document.getElementById('rec-pass')?.value || '').trim();
+      if (!user || pass.length < 4) {
+        showToast('Informe o usuário e uma nova senha (mín. 4 caracteres).', 'error');
         return;
       }
-      if (newPass.length < 4) {
-        showToast('A nova senha deve ter pelo menos 4 caracteres.', 'error');
-        return;
-      }
-      state.credentials[user].pass = newPass;
+      const existingRole = state.credentials[user]?.role || (user === 'admin' ? 'admin' : 'colab');
+      state.credentials[user] = { pass, role: existingRole };
       saveData();
       closeRecoveryModal();
       showToast('Senha atualizada com sucesso!', 'success');
-    }
-
-    function normalizeProductCategory(rawCategory, desc = '') {
-      const combined = `${rawCategory || ''} ${desc || ''}`
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase();
-
-      if (combined.includes('psicotrop') || combined.includes('controlad') || combined.includes('tarja preta')) return 'Psicotrópico';
-      if (combined.includes('termolabe') || combined.includes('cadeia fria') || combined.includes('refrigerad') || combined.includes('insulina')) return 'Termolábeis';
-      if (combined.includes('gelinho') || combined.includes('gelo') || combined.includes('gelox')) return 'Gelinho';
-      if (combined.includes('fralda')) return 'Fralda';
-      if (combined.includes('perfum') || combined.includes('cosmetic') || combined.includes('colonia') || combined.includes('desodorante')) return 'Perfumaria';
-      if (combined.includes('medicam') || combined.includes('cpr') || combined.includes('pom') || combined.includes('xarope') || combined.includes('caps')) return 'Medicamento';
-      return PRODUCT_CATEGORIES.includes(rawCategory) ? rawCategory : 'Medicamento';
-    }
-
-    function normalizeCdFromValue(rawCd, rawEanCol, rawCode) {
-      const combined = `${rawCd || ''} ${rawEanCol || ''} ${rawCode || ''}`.toLowerCase();
-      if (combined.includes('hb') || /\b17\b/.test(combined)) return 'CD HB (17)';
-      if (combined.includes('farma') || combined.includes('pharma') || /\b9\b/.test(combined)) return 'CD Farma (9)';
-      const trimmed = String(rawCd || '').trim();
-      return trimmed || 'CD Nazária';
-    }
-
-    function parsePriceValue(raw) {
-      if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
-      const str = String(raw ?? '').trim();
-      if (!str) return 0;
-      let cleaned = str.replace(/[R$\s]/gi, '');
-      if (cleaned.includes(',') && cleaned.includes('.')) cleaned = cleaned.replace(/\./g, '').replace(',', '.');
-      else if (cleaned.includes(',')) cleaned = cleaned.replace(',', '.');
-      const num = parseFloat(cleaned.replace(/[^0-9.-]/g, ''));
-      return Number.isFinite(num) ? num : 0;
-    }
-
-    function normalizeHeaderKey(key) {
-      return String(key || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    }
-
-    function pickRowValue(normalizedRow, candidates) {
-      for (const cand of candidates) {
-        const key = normalizeHeaderKey(cand);
-        if (Object.prototype.hasOwnProperty.call(normalizedRow, key)) {
-          const val = normalizedRow[key];
-          if (val !== '' && val !== null && val !== undefined) return val;
-        }
-      }
-      for (const [k, val] of Object.entries(normalizedRow)) {
-        if (val === '' || val === null || val === undefined) continue;
-        if (candidates.some(cand => k.includes(normalizeHeaderKey(cand)))) return val;
-      }
-      return '';
-    }
-
-    function lookupEan(value) {
-      const code = String(value || '').trim();
-      const status = document.getElementById('ean-status');
-      if (!code) {
-        if (status) status.textContent = 'Aguardando leitura do código...';
-        return;
-      }
-      const found = state.skus.find(s => String(s.ean || '').trim() === code || String(s.sku || '').trim() === code);
-      if (found) {
-        const eanInput = document.getElementById('inp-ean');
-        const skuInput = document.getElementById('inp-sku');
-        const descInput = document.getElementById('inp-desc');
-        const stationInput = document.getElementById('inp-station');
-        const cdInput = document.getElementById('inp-cd');
-        const priceInput = document.getElementById('inp-price');
-
-        if (eanInput && found.ean && eanInput.value.trim() !== String(found.ean).trim()) eanInput.value = found.ean;
-        if (skuInput) skuInput.value = found.sku || '';
-        if (descInput) descInput.value = found.desc || '';
-        if (stationInput && found.station) stationInput.value = found.station;
-        if (cdInput) cdInput.value = normalizeCdFromValue(found.cd, found.ean, found.sku);
-        const unitPrice = parsePriceValue(found.price);
-        if (priceInput) priceInput.value = unitPrice.toFixed(2);
-
-        if (status) {
-          const extra = [
-            found.sku ? `Cód: ${found.sku}` : '',
-            found.station ? `Estação: ${found.station}` : '',
-            cdInput ? cdInput.value : '',
-            `R$ ${unitPrice.toFixed(2)}`
-          ].filter(Boolean).join(' • ');
-          status.textContent = `Produto encontrado: ${found.desc}${extra ? ' (' + extra + ')' : ''}`;
-          status.className = 'mt-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400';
-        }
-      } else if (status) {
-        status.textContent = 'Código não encontrado na base local. Preencha manualmente.';
-        status.className = 'mt-2 text-xs text-amber-600 dark:text-amber-400';
-      }
     }
 
     function handleCameraButtonClick(event) {
       if (event) {
         event.preventDefault();
         event.stopPropagation();
-        if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
       }
-      const activeRole = getSavedSession() || state.role || 'colab';
-      saveSession(activeRole);
-      document.body.dataset.authRole = activeRole;
-      document.body.classList.add('camera-open');
-      ensureLoginGuardObserver();
-
-      const loginView = document.getElementById('login-view');
-      const appShell = document.getElementById('app-shell');
-      const colabView = document.getElementById('colab-view');
-      const adminView = document.getElementById('admin-view');
-      if (loginView) {
-        loginView.classList.add('hidden');
-        loginView.style.setProperty('display', 'none', 'important');
-        loginView.style.setProperty('visibility', 'hidden', 'important');
+      try {
+        const activeRole = getSavedSession() || state.role || activeSessionRole || 'colab';
+        cameraSessionLockUntil = Date.now() + 8000;
+        activeSessionRole = activeRole;
+        state.role = activeRole;
+        saveSession(activeRole);
+        document.body.dataset.authRole = activeRole;
+        ensureLoginGuardObserver();
+        openCameraModal();
+      } catch (err) {
+        console.warn('Erro ao acionar câmera:', err);
       }
-      if (appShell) {
-        appShell.classList.remove('hidden');
-        appShell.style.setProperty('display', 'flex', 'important');
-      }
-      if (activeRole === 'admin') {
-        if (adminView) {
-          adminView.classList.remove('hidden');
-          adminView.style.setProperty('display', 'block', 'important');
-        }
-      } else {
-        if (colabView) {
-          colabView.classList.remove('hidden');
-          colabView.style.setProperty('display', 'block', 'important');
-        }
-      }
-
-      openCameraModal();
+      return false;
     }
 
     async function openCameraModal() {
@@ -1440,7 +1432,12 @@
       const msg = document.getElementById('camera-msg');
       const readerEl = document.getElementById('reader');
       const activeRole = getSavedSession() || state.role || 'colab';
-      saveSession(activeRole);
+      activeSessionRole = activeRole;
+      state.role = activeRole;
+      try {
+        sessionStorage.setItem(STORAGE_KEYS.session, activeRole);
+        localStorage.setItem(STORAGE_KEYS.session, activeRole);
+      } catch (e) {}
       document.body.dataset.authRole = activeRole;
       document.body.classList.add('camera-open');
       if (modal && modal.parentElement !== document.body) {
@@ -1627,6 +1624,7 @@
     async function closeCameraModal() {
       await safeStopCamera();
       document.body.classList.remove('camera-open');
+      cameraSessionLockUntil = Date.now() + 3000;
       const modal = document.getElementById('camera-modal');
       if (modal) {
         modal.classList.add('hidden');
@@ -2499,7 +2497,7 @@
       const camBtn = document.getElementById('btn-open-camera');
       if (camBtn) {
         camBtn.type = 'button';
-        camBtn.onclick = (ev) => handleCameraButtonClick(ev);
+        camBtn.addEventListener('click', (ev) => handleCameraButtonClick(ev), { capture: true });
       }
       const savedRole = getSavedSession();
       if (savedRole === 'admin' || savedRole === 'colab') enterApp(savedRole);
